@@ -3,10 +3,6 @@ import AppKit
 extension NSToolbarItem.Identifier {
     static let sidebar = NSToolbarItem.Identifier("sidebar")
     static let sidebarEdge = NSToolbarItem.Identifier("sidebarEdge")
-    static let navigation = NSToolbarItem.Identifier("navigation")
-    static let location = NSToolbarItem.Identifier("location")
-    static let actions = NSToolbarItem.Identifier("actions")
-    static let search = NSToolbarItem.Identifier("search")
 }
 
 extension BrowserController: NSToolbarDelegate {
@@ -16,7 +12,7 @@ extension BrowserController: NSToolbarDelegate {
         toolbar.displayMode = .iconOnly
         toolbar.showsBaselineSeparator = false
         searchField.delegate = self
-        searchField.placeholderString = "Search files"
+        searchField.placeholderString = "Search"
         searchField.font = Theme.mono(12)
         searchField.focusRingType = .none
         searchField.isBezeled = false
@@ -29,11 +25,13 @@ extension BrowserController: NSToolbarDelegate {
         titleLabel.font = Theme.mono(13, .bold)
         titleLabel.textColor = Theme.foreground
         titleLabel.lineBreakMode = .byTruncatingMiddle
+        titleLabel.allowsExpansionToolTips = true
+        titleLabel.setContentCompressionResistancePriority(.init(248), for: .horizontal)
         return toolbar
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebar, .sidebarEdge, .navigation, .location, .flexibleSpace, .actions, .search]
+        [.sidebar, .sidebarEdge]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -44,25 +42,10 @@ extension BrowserController: NSToolbarDelegate {
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch identifier {
         case .sidebar:
-            return item(identifier, "Sidebar", FlatButton("", symbol: "sidebar.left", target: self, action: #selector(toggleSidebarPane(_:))))
+            return item(identifier, "Sidebar", sidebarButton)
         case .sidebarEdge:
             guard let split = (window?.contentViewController as? NSSplitViewController)?.splitView else { return nil }
             return NSTrackingSeparatorToolbarItem(identifier: identifier, splitView: split, dividerIndex: 0)
-        case .navigation:
-            return item(identifier, "Back/Forward", row([backButton, forwardButton], spacing: 2))
-        case .location:
-            return item(identifier, "Folder", titleLabel)
-        case .actions:
-            let buttons = [
-                FlatButton(DevApps.name(of: DevApps.terminal), symbol: "terminal", target: self, action: #selector(openInTerminal(_:))),
-                FlatButton("Claude", symbol: "sparkle", target: self, action: #selector(startClaude(_:))),
-                FlatButton("Preview", symbol: "sidebar.right", target: self, action: #selector(togglePreview(_:))),
-            ]
-            let layout = row([listButton, gridButton], spacing: 0)
-            return item(identifier, "Actions", row([layout] + buttons, spacing: 6))
-        case .search:
-            return item(identifier, "Search", SearchBox(field: searchField, clear: clearSearchButton,
-                                                       scope: [searchTextButton, searchHereButton, searchEverywhereButton]))
         default:
             return nil
         }
@@ -76,6 +59,17 @@ extension BrowserController: NSToolbarDelegate {
         return item
     }
 
+    func makeTopBar() -> TopBar {
+        let search = SearchBox(field: searchField, clear: clearSearchButton, scope: [searchTextButton, searchHereButton, searchEverywhereButton])
+        let terminal = DevApps.name(of: DevApps.terminal)
+        return TopBar(back: backButton, forward: forwardButton, title: titleLabel, search: search, commands: self, extras: [
+            (row([listButton, gridButton], spacing: 0), [("View as List", #selector(showAsList(_:))), ("View as Grid", #selector(showAsGrid(_:)))]),
+            (appButtons[0], [("Open in \(terminal)", #selector(openInTerminal(_:)))]),
+            (appButtons[1], [("Start Claude Here", #selector(startClaude(_:)))]),
+            (appButtons[2], [("Preview", #selector(togglePreview(_:)))]),
+        ])
+    }
+
     private func row(_ views: [NSView], spacing: CGFloat) -> NSStackView {
         let stack = NSStackView(views: views)
         stack.orientation = .horizontal
@@ -84,7 +78,73 @@ extension BrowserController: NSToolbarDelegate {
     }
 }
 
-private final class SearchBox: NSView {
+// Our own bar instead of toolbar items, because the system toolbar overflows into a large chevron and lets the title slide under the sidebar.
+final class TopBar: NSView {
+    private static let shortestTitle: CGFloat = 90, narrowestSearch: CGFloat = 180
+    private let row = NSStackView()
+    private let fixedViews: [NSView]
+    private let extras: [(view: NSView, commands: [(String, Selector)])]
+    private weak var target: AnyObject?
+    private lazy var moreButton = FlatButton("", symbol: "ellipsis", target: self, action: #selector(showMore))
+
+    init(back: NSView, forward: NSView, title: NSTextField, search: NSView, commands target: AnyObject, extras: [(NSView, [(String, Selector)])]) {
+        fixedViews = [back, forward]
+        self.extras = extras
+        self.target = target
+        super.init(frame: .zero)
+        let gap = NSView()
+        gap.setContentHuggingPriority(.init(1), for: .horizontal)
+        ([back, forward, title, gap] + extras.map(\.0) + [search, moreButton]).forEach(row.addArrangedSubview)
+        row.orientation = .horizontal
+        row.distribution = .fill
+        row.spacing = 6
+        row.setCustomSpacing(2, after: back)
+        row.setCustomSpacing(10, after: forward)
+        row.detachesHiddenViews = true
+        moreButton.toolTip = "More"
+        let shortestTitle = title.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.shortestTitle)
+        shortestTitle.priority = .init(255)
+        let narrowestSearch = search.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.narrowestSearch)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([shortestTitle, narrowestSearch,
+            row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor)])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    // Extras hide from the right by our own width alone, so showing or hiding them can never feed back into the decision.
+    override func layout() {
+        let spacing = row.spacing
+        let fixed = fixedViews.reduce(0) { $0 + $1.fittingSize.width } + 2 + 10 + Self.shortestTitle + spacing * 2 + Self.narrowestSearch
+        let widths = extras.map { $0.view.fittingSize.width + spacing }
+        var room = bounds.width - fixed
+        var shown = extras.count
+        if widths.reduce(0, +) > room {
+            room -= moreButton.fittingSize.width + spacing
+            var used: CGFloat = 0
+            shown = widths.prefix { used += $0; return used <= room }.count
+        }
+        for (index, extra) in extras.enumerated() where extra.view.isHidden != (index >= shown) {
+            extra.view.isHidden = index >= shown
+        }
+        if moreButton.isHidden != (shown == extras.count) { moreButton.isHidden = shown == extras.count }
+        super.layout()
+    }
+
+    @objc private func showMore() {
+        let menu = NSMenu()
+        for extra in extras where extra.view.isHidden {
+            for (title, action) in extra.commands {
+                menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = target
+            }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 4), in: moreButton)
+    }
+}
+
+final class SearchBox: NSView {
     init(field: NSTextField, clear: FlatButton, scope: [FlatButton]) {
         super.init(frame: .zero)
         let toggle = NSStackView(views: [clear] + scope)
@@ -96,8 +156,11 @@ private final class SearchBox: NSView {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
+        let preferredWidth = widthAnchor.constraint(equalToConstant: 360)
+        preferredWidth.priority = .init(245)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 360),
+            preferredWidth,
+            widthAnchor.constraint(lessThanOrEqualToConstant: 360),
             heightAnchor.constraint(equalToConstant: 28),
             magnifier.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
             magnifier.centerYAnchor.constraint(equalTo: centerYAnchor),

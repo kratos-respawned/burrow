@@ -14,9 +14,15 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
     lazy var gridButton = FlatButton("", symbol: "square.grid.2x2", target: self, action: #selector(showAsGrid(_:)))
     private let tabStrip = TabStrip()
     private var content: BrowserContent!
+    lazy var sidebarButton = FlatButton("", symbol: "sidebar.left", target: self, action: #selector(toggleSidebarPane(_:)))
     lazy var backButton = FlatButton("", symbol: "chevron.left", target: self, action: #selector(goBack(_:)))
     lazy var forwardButton = FlatButton("", symbol: "chevron.right", target: self, action: #selector(goForward(_:)))
     let titleLabel = NSTextField(labelWithString: "")
+    lazy var appButtons = [
+        FlatButton(DevApps.name(of: DevApps.terminal), symbol: "terminal", target: self, action: #selector(openInTerminal(_:))),
+        FlatButton("Claude", symbol: "sparkle", target: self, action: #selector(startClaude(_:))),
+        FlatButton("Preview", symbol: "sidebar.right", target: self, action: #selector(togglePreview(_:))),
+    ]
     private let sidebar = Sidebar()
     let statusBar = StatusBar()
     private let preview = PreviewPane()
@@ -54,7 +60,7 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.backgroundColor = Theme.background
         window.tabbingMode = .disallowed
-        window.minSize = NSSize(width: 560, height: 320)
+        window.minSize = NSSize(width: 760, height: 360)
         super.init(window: window)
         window.delegate = self
         window.contentViewController = makeLayout()
@@ -182,6 +188,10 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         refreshRepo()
     }
 
+    func windowWillClose(_ notification: Notification) {
+        AppDelegate.shared.forget(self)
+    }
+
     func newTab() {
         saveCurrentTab()
         tabs.insert(BrowserTab(folder: folder), at: currentTab + 1)
@@ -263,11 +273,22 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         previewItem.minimumThickness = 260
         previewItem.isCollapsed = !Preferences.showsPreview
         split.addSplitViewItem(sidebarItem)
-        content = BrowserContent(files: files, tabStrip: tabStrip, statusBar: statusBar)
+        content = BrowserContent(topBar: makeTopBar(), files: files, tabStrip: tabStrip, statusBar: statusBar)
         split.addSplitViewItem(NSSplitViewItem(viewController: content))
         split.addSplitViewItem(previewItem)
         split.splitView.autosaveName = "browser-split"
+        NotificationCenter.default.addObserver(self, selector: #selector(panesResized), name: NSSplitView.didResizeSubviewsNotification,
+                                               object: split.splitView)
         return split
+    }
+
+    @objc private func panesResized() {
+        guard let window, let content else { return }
+        let titlebarControlsEnd = sidebarButton.convert(sidebarButton.bounds, to: nil).maxX
+        content.topBarLeading = max(10, titlebarControlsEnd + 10 - content.view.convert(NSPoint.zero, to: nil).x)
+        let isCompact = window.frame.width - (sidebarItem.isCollapsed ? 0 : sidebar.view.frame.width) < 1000
+        guard isCompact != appButtons[0].isCompact else { return }
+        appButtons.forEach { $0.isCompact = isCompact }
     }
 
     func show(layout: FileLayout) {
@@ -419,12 +440,19 @@ fileprivate struct BrowserTab {
 
 private final class BrowserContent: NSViewController {
     private var files: FileView
+    private let topBar: TopBar
+    private lazy var topBarLeadingConstraint = topBar.leadingAnchor.constraint(equalTo: art.leadingAnchor, constant: 10)
+    var topBarLeading: CGFloat {
+        get { topBarLeadingConstraint.constant }
+        set { if topBarLeadingConstraint.constant != newValue { topBarLeadingConstraint.constant = newValue } }
+    }
     private let tabStrip: TabStrip
     private let statusBar: StatusBar
     private let stack = NSStackView()
     private let art = ThemeArtView()
 
-    init(files: FileView, tabStrip: TabStrip, statusBar: StatusBar) {
+    init(topBar: TopBar, files: FileView, tabStrip: TabStrip, statusBar: StatusBar) {
+        self.topBar = topBar
         self.files = files
         self.tabStrip = tabStrip
         self.statusBar = statusBar
@@ -443,7 +471,13 @@ private final class BrowserContent: NSViewController {
         let container = art
         stack.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(topBar)
         NSLayoutConstraint.activate([
+            topBarLeadingConstraint,
+            topBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
+            topBar.topAnchor.constraint(equalTo: container.topAnchor),
+            topBar.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
             stack.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),

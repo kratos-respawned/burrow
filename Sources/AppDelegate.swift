@@ -24,9 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func keep(_ browser: BrowserController) {
         browsers.append(browser)
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: browser.window, queue: .main) { [weak self] _ in
-            self?.browsers.removeAll { $0 === browser }
-        }
+    }
+
+    func forget(_ browser: BrowserController) {
+        browsers.removeAll { $0 === browser }
     }
 
     @objc func newWindow(_ sender: Any?) {

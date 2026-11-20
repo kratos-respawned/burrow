@@ -25,6 +25,7 @@ final class FileList: FileView {
         scroll.drawsBackground = false
         configureTable()
         view = scroll
+        table.whenScrolled(scroll, call: #selector(FileTableView.refreshHover))
     }
 
     override func reloadContent() {
@@ -173,6 +174,8 @@ private extension FileSort {
 }
 
 final class FileTableView: NSTableView {
+    @objc func refreshHover() { enumerateAvailableRowViews { row, _ in (row as? FileRowView)?.refreshHover() } }
+
     var onKey: (NSEvent) -> Bool = { _ in false }
 
     override func keyDown(with event: NSEvent) {
@@ -193,6 +196,7 @@ final class NameCell: NSTableCellView {
         name.font = Theme.mono(12)
         name.textColor = Theme.foreground
         name.lineBreakMode = .byTruncatingMiddle
+        name.allowsExpansionToolTips = true
         name.cell?.isScrollable = false
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         imageView = icon
@@ -235,6 +239,7 @@ final class DetailCell: NSTableCellView {
         self.identifier = identifier
         let label = NSTextField(labelWithString: "")
         label.lineBreakMode = .byTruncatingTail
+        label.allowsExpansionToolTips = true
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         textField = label
@@ -279,6 +284,8 @@ final class FileRowView: NSTableRowView {
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    func refreshHover() { isHovered = isUnderMouse }
 
     override func prepareForReuse() {
         super.prepareForReuse()

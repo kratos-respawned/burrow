@@ -35,6 +35,7 @@ final class Sidebar: NSViewController {
         outline.menuForRow = { [weak self] row in self?.menu(forRow: row) }
         let scroll = NSScrollView()
         scroll.documentView = outline
+        outline.whenScrolled(scroll, call: #selector(PlainOutlineView.refreshHover))
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets = NSEdgeInsets(top: 4, left: 0, bottom: 8, right: 0)
@@ -141,6 +142,8 @@ extension Sidebar {
 }
 
 private final class PlainOutlineView: NSOutlineView {
+    @objc func refreshHover() { enumerateAvailableRowViews { row, _ in (row as? PlaceRowView)?.refreshHover() } }
+
     var menuForRow: (Int) -> NSMenu? = { _ in nil }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -170,6 +173,7 @@ private final class PlaceCell: NSTableCellView {
         let icon = NSImageView(), title = NSTextField(labelWithString: "")
         title.font = Theme.mono(12)
         title.lineBreakMode = .byTruncatingTail
+        title.allowsExpansionToolTips = true
         imageView = icon
         textField = title
         for view in [icon, title, mascot] as [NSView] {
@@ -222,6 +226,8 @@ private final class PlaceRowView: NSTableRowView {
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    func refreshHover() { isHovered = isUnderMouse }
 
     override func drawBackground(in dirtyRect: NSRect) {
         guard isHovered, !isGroupRowStyle else { return }

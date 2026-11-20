@@ -27,6 +27,7 @@ final class FileGrid: FileView {
         scroll.automaticallyAdjustsContentInsets = false
         scroll.drawsBackground = false
         view = scroll
+        collection.whenScrolled(scroll, call: #selector(FileCollectionView.refreshHover))
     }
 
     override func reloadContent() {
@@ -161,6 +162,8 @@ private final class CardGridLayout: NSCollectionViewLayout {
 }
 
 private final class FileCollectionView: NSCollectionView {
+    @objc func refreshHover() { visibleItems().forEach { ($0 as? FileCard)?.refreshHover() } }
+
     var onKey: (NSEvent) -> Bool = { _ in false }
     var onDoubleClick: () -> Void = {}
     private(set) var clickedIndex: Int?
@@ -215,6 +218,8 @@ private final class FileCard: NSCollectionViewItem {
         super.prepareForReuse()
         card.clearHover()
     }
+
+    func refreshHover() { card.refreshHover() }
 
     func show(_ item: FileItem, accessory: NSView?) {
         path = item.path
@@ -273,8 +278,10 @@ private final class CardView: NSView {
         name.font = Theme.mono(12, .bold)
         name.textColor = Theme.foreground
         name.lineBreakMode = .byTruncatingMiddle
+        name.allowsExpansionToolTips = true
         name.cell?.isScrollable = false
         details.lineBreakMode = .byTruncatingTail
+        details.allowsExpansionToolTips = true
         icon.imageScaling = .scaleProportionallyUpOrDown
         for view in [divider, icon, name, details] { face.addSubview(view) }
     }
@@ -303,6 +310,7 @@ private final class CardView: NSView {
     }
 
     func clearHover() { isHovered = false }
+    func refreshHover() { isHovered = isUnderMouse }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false }

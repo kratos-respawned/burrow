@@ -4,9 +4,10 @@ final class StatusBar: FilledView {
     var onOpenFolder: (String) -> Void = { _ in }
     var onSwitchBranch: (String) -> Void = { _ in }
 
-    private let crumbs = NSStackView()
+    private let row = NSStackView()
+    private var parentCrumbs: [NSView] = []
+    private lazy var currentCrumb = FlatButton("", target: self, action: #selector(crumbClicked(_:)))
     private let summary = NSTextField(labelWithString: "")
-    private let claude = NSStackView()
     private let claudeMascot = ClaudeMascot(size: 13)
     private let claudeLabel = NSTextField(labelWithString: "")
     private lazy var branchButton = FlatButton("", symbol: "arrow.triangle.branch", target: self, action: #selector(showBranches))
@@ -18,22 +19,28 @@ final class StatusBar: FilledView {
 
     init() {
         super.init(Theme.footer, line: .maxY)
-        crumbs.orientation = .horizontal
-        crumbs.spacing = 0
-        crumbs.setClippingResistancePriority(.defaultLow, for: .horizontal)
-        crumbs.setHuggingPriority(.defaultLow, for: .horizontal)
-        claude.orientation = .horizontal
-        claude.spacing = 6
-        claude.addArrangedSubview(claudeMascot)
-        claude.addArrangedSubview(claudeLabel)
+        claudeLabel.lineBreakMode = .byTruncatingTail
+        claudeLabel.allowsExpansionToolTips = true
+        claudeLabel.setContentCompressionResistancePriority(.init(251), for: .horizontal)
+        claudeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
 
         let gap = NSView()
         gap.setContentHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [crumbs, gap, claude, repoDivider, branchButton, worktreeButton, changes, divider(), summary])
+        currentCrumb.isActive = true
+        [currentCrumb, gap, claudeMascot, claudeLabel, repoDivider, branchButton, worktreeButton, changes, divider(), summary].forEach(row.addArrangedSubview)
         row.orientation = .horizontal
         row.spacing = 10
+        row.setCustomSpacing(6, after: claudeMascot)
         row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 14)
         row.detachesHiddenViews = true
+        row.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        // Narrow windows give up the least useful parts first; parent folders sit between 400 and 499.
+        row.setVisibilityPriority(.init(300), for: worktreeButton)
+        row.setVisibilityPriority(.init(350), for: claudeLabel)
+        row.setVisibilityPriority(.init(500), for: changes)
+        row.setVisibilityPriority(.init(600), for: claudeMascot)
+        row.setVisibilityPriority(.init(650), for: summary)
+        row.setVisibilityPriority(.init(700), for: branchButton)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
@@ -51,17 +58,26 @@ final class StatusBar: FilledView {
 
     func show(folder path: String) {
         folder = path
-        crumbs.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        var partial = ""
-        let parts = path == "/" ? [""] : path.split(separator: "/").map(String.init)
-        for (index, part) in ([""] + parts.filter { !$0.isEmpty }).enumerated() {
-            partial = index == 0 ? "/" : (partial == "/" ? "" : partial) + "/" + part
-            if index > 0 { crumbs.addArrangedSubview(text("/", color: Theme.border)) }
-            let title = index == 0 ? "Macintosh HD" : partial == FileLook.home ? "~" : part
-            let crumb = FlatButton(title, target: self, action: #selector(crumbClicked(_:)))
-            crumb.toolTip = partial
-            crumb.isActive = partial == path
-            crumbs.addArrangedSubview(crumb)
+        parentCrumbs.forEach { $0.removeFromSuperview() }
+        parentCrumbs = []
+        let home = FileLook.home
+        let start = path == home || path.hasPrefix(home + "/") ? home : "/"
+        var trail = [(title: start == home ? "~" : "Macintosh HD", path: start)]
+        for part in path.dropFirst(start.count).split(separator: "/") {
+            trail.append((String(part), (trail.last!.path == "/" ? "" : trail.last!.path) + "/" + part))
+        }
+        currentCrumb.caption = trail.last!.title
+        currentCrumb.toolTip = path
+        for (index, folder) in trail.dropLast().enumerated() {
+            let crumb = FlatButton(folder.title, target: self, action: #selector(crumbClicked(_:)))
+            crumb.toolTip = folder.path
+            let slash = text("/", color: Theme.border)
+            for view in [crumb, slash] {
+                row.insertArrangedSubview(view, at: parentCrumbs.count)
+                row.setCustomSpacing(0, after: view)
+                row.setVisibilityPriority(.init(Float(min(400 + index, 499))), for: view)
+                parentCrumbs.append(view)
+            }
         }
     }
 
@@ -77,7 +93,9 @@ final class StatusBar: FilledView {
         worktreeButton.isHidden = !visible || (state?.worktrees.count ?? 0) < 2 && state?.isLinkedWorktree != true
         repoDivider.isHidden = !visible
         guard let state else { return }
-        branchButton.caption = state.branch ?? "detached"
+        let branch = state.branch ?? "detached"
+        branchButton.caption = branch.count > 32 ? branch.prefix(15) + "…" + branch.suffix(16) : branch
+        branchButton.toolTip = branch
         let mainName = state.mainCheckout.map { ($0 as NSString).lastPathComponent } ?? "repo"
         worktreeButton.caption = state.isLinkedWorktree ? "worktree of \(mainName)" : "\(state.worktrees.count) worktrees"
         let counts = [state.changedFiles > 0 ? "\(state.changedFiles) changed" : "clean",
@@ -87,13 +105,15 @@ final class StatusBar: FilledView {
     }
 
     func show(claude session: ClaudeSession?) {
-        claude.isHidden = session == nil
+        claudeMascot.isHidden = session == nil
+        claudeLabel.isHidden = session == nil
         claudeMascot.isWorking = session?.isWorking == true
         guard let session else { return }
         let busyElsewhere = ClaudeSessions.shared.working.count
         let text = session.isWorking ? "Claude working · \(session.title)"
             : busyElsewhere > 0 ? "Claude idle · \(session.title) · \(busyElsewhere) working elsewhere" : "Claude idle · \(session.title)"
         claudeLabel.attributedStringValue = Theme.label(text, color: session.isWorking ? Theme.primary : Theme.muted)
+        claudeMascot.toolTip = text
     }
 
     @objc private func crumbClicked(_ sender: FlatButton) {

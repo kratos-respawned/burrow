@@ -17,6 +17,7 @@ final class PreviewPane: NSViewController {
         nameLabel.font = Theme.mono(13, .bold)
         nameLabel.textColor = Theme.foreground
         nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.allowsExpansionToolTips = true
         detailsLabel.maximumNumberOfLines = 3
         detailsLabel.alignment = .center
         icon.imageScaling = .scaleProportionallyUpOrDown

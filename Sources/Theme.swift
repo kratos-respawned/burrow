@@ -48,9 +48,24 @@ enum Theme {
     }
 }
 
+extension NSView {
+    var isUnderMouse: Bool {
+        guard let window else { return false }
+        return bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    // Rows scrolling under a still pointer never get their exit events, so hover views re-check on every scroll.
+    func whenScrolled(_ scroll: NSScrollView, call action: Selector) {
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: action, name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+    }
+}
+
 final class FlatButton: NSButton {
     var isActive = false { didSet { needsDisplay = true } }
     var caption = "" { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    var isCompact = false { didSet { if isCompact != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    private var shownCaption: String { isCompact ? "" : caption }
     private var symbol: NSImage?
     private var isHovered = false { didSet { needsDisplay = true } }
     private let padding: CGFloat = 8, gap: CGFloat = 6
@@ -74,7 +89,7 @@ final class FlatButton: NSButton {
     }
 
     override var intrinsicContentSize: NSSize {
-        let text = caption.isEmpty ? 0 : label.size().width
+        let text = shownCaption.isEmpty ? 0 : label.size().width
         let icon = symbol?.size.width ?? 0
         return NSSize(width: padding * 2 + icon + text + (icon > 0 && text > 0 ? gap : 0), height: 26)
     }
@@ -103,13 +118,13 @@ final class FlatButton: NSButton {
             tinted.draw(in: NSRect(x: x, y: (bounds.height - symbol.size.height) / 2, width: symbol.size.width, height: symbol.size.height))
             x += symbol.size.width + gap
         }
-        guard !caption.isEmpty else { return }
+        guard !shownCaption.isEmpty else { return }
         let text = label
         text.draw(at: NSPoint(x: x, y: (bounds.height - text.size().height) / 2))
     }
 
     private var color: NSColor { isActive ? Theme.onPrimary : isEnabled ? Theme.foreground : Theme.muted.withAlphaComponent(0.5) }
-    private var label: NSAttributedString { Theme.label(caption, color: color) }
+    private var label: NSAttributedString { Theme.label(shownCaption, color: color) }
 }
 
 private extension NSImage {
