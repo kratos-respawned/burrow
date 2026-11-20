@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookThumbnailing
 import UniformTypeIdentifiers
 
 enum FileLook {
@@ -62,11 +63,34 @@ final class Icons {
         return placeholder(folder: item.isFolder, size: size)
     }
 
+    // Quick Look renders in its own process with the extensions Finder uses, so the app never decodes the files itself.
+    func thumbnail(for item: FileItem, size: CGFloat, ready: @escaping (NSImage) -> Void) -> QLThumbnailGenerator.Request? {
+        guard !item.isFolder, !FileLook.isCode(item) else { return nil }
+        let key = "\(Int(size))|\(item.modified)|" + item.path as NSString
+        if let cached = thumbnails.object(forKey: key) {
+            ready(cached)
+            return nil
+        }
+        let request = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: size, height: size),
+                                                   scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [thumbnails] thumbnail, _ in
+            guard let image = thumbnail?.nsImage else { return }
+            thumbnails.setObject(image, forKey: key)
+            DispatchQueue.main.async { ready(image) }
+        }
+        return request
+    }
+
     static func folderSymbol(pointSize: CGFloat) -> NSImage {
         NSImage(systemSymbolName: "folder.fill", accessibilityDescription: "Folder")!.withSymbolConfiguration(.init(pointSize: pointSize, weight: .regular))!
     }
 
     private let cache = NSCache<NSString, NSImage>()
+    private let thumbnails: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 400
+        return cache
+    }()
     private let loader = DispatchQueue(label: "icons", qos: .userInitiated)
     private var placeholders: [String: NSImage] = [:]
 

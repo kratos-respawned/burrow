@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookThumbnailing
 
 final class FileGrid: FileView {
     private let collection = FileCollectionView()
@@ -194,6 +195,8 @@ private final class FileCard: NSCollectionViewItem {
 
     private let card = CardView()
     private var path = ""
+    private var thumbnail: QLThumbnailGenerator.Request?
+    private var showsThumbnail = false
 
     var icon: NSImageView { card.icon }
     var name: NSTextField { card.name }
@@ -217,12 +220,15 @@ private final class FileCard: NSCollectionViewItem {
     override func prepareForReuse() {
         super.prepareForReuse()
         card.clearHover()
+        thumbnail.map(QLThumbnailGenerator.shared.cancel)
+        thumbnail = nil
     }
 
     func refreshHover() { card.refreshHover() }
 
     func show(_ item: FileItem, accessory: NSView?) {
         path = item.path
+        showsThumbnail = false
         let shownPath = item.path
         if item.isPlainFolder {
             icon.image = CardView.folderSymbol
@@ -230,7 +236,12 @@ private final class FileCard: NSCollectionViewItem {
         } else {
             icon.contentTintColor = nil
             icon.image = Icons.shared.icon(for: item, size: CardView.iconSize) { [weak self] image in
-                if self?.path == shownPath { self?.icon.image = image }
+                if self?.path == shownPath, self?.showsThumbnail == false { self?.icon.image = image }
+            }
+            thumbnail = Icons.shared.thumbnail(for: item, size: CardView.iconSize) { [weak self] image in
+                guard let self, path == shownPath else { return }
+                showsThumbnail = true
+                icon.image = image
             }
         }
         name.stringValue = item.name
