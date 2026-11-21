@@ -7,6 +7,8 @@ final class TabStrip: FilledView {
     var onMove: (Int, Int) -> Void = { _, _ in }
     var onDetach: (Int, NSPoint) -> Void = { _, _ in }
     private let tabs = NSStackView()
+    private let scroll = SidewaysScrollView()
+    private lazy var height = heightAnchor.constraint(equalToConstant: 0)
     private lazy var newTab = FlatButton("", symbol: "plus", target: self, action: #selector(newTabClicked))
 
     init() {
@@ -14,25 +16,40 @@ final class TabStrip: FilledView {
         tabs.orientation = .horizontal
         tabs.distribution = .fillEqually
         tabs.spacing = 4
-        let row = NSStackView()
-        row.setViews([tabs, newTab], in: .leading)
-        row.orientation = .horizontal
-        row.spacing = 6
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        scroll.documentView = tabs
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.verticalScrollElasticity = .none
+        whenScrolled(scroll, call: #selector(refreshHover))
+        for view in [tabs, scroll, newTab] as [NSView] { view.translatesAutoresizingMaskIntoConstraints = false }
+        [scroll, newTab].forEach(addSubview)
+        // Tabs hug their content, shrink to fit the strip, and only past their floor overflow into scrolling.
+        let fitsStrip = tabs.widthAnchor.constraint(lessThanOrEqualTo: scroll.widthAnchor)
+        fitsStrip.priority = .init(495)
+        let hugsTabs = scroll.widthAnchor.constraint(equalTo: tabs.widthAnchor)
+        hugsTabs.priority = .init(480)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 36),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+            tabs.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            tabs.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            tabs.heightAnchor.constraint(equalTo: scroll.contentView.heightAnchor),
+            fitsStrip, hugsTabs,
+            newTab.leadingAnchor.constraint(equalTo: scroll.trailingAnchor, constant: 6),
+            newTab.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            newTab.centerYAnchor.constraint(equalTo: centerYAnchor),
+            height,
         ])
     }
 
     required init?(coder: NSCoder) { nil }
 
+    // A single tab collapses the strip rather than hiding it, because a hidden stack view comes back without its full width.
     func show(_ titles: [String], current: Int) {
-        isHidden = titles.count < 2
+        height.constant = titles.count < 2 ? 0 : 36
+        scroll.isHidden = titles.count < 2
+        newTab.isHidden = titles.count < 2
         tabs.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (index, title) in titles.enumerated() {
             let tab = TabButton(title: title, isCurrent: index == current)
@@ -40,9 +57,12 @@ final class TabStrip: FilledView {
             tab.onClose = { [weak self] in self?.onClose(index) }
             tabs.addArrangedSubview(tab)
         }
+        layoutSubtreeIfNeeded()
+        if tabs.arrangedSubviews.indices.contains(current) { tabs.arrangedSubviews[current].scrollToVisible(tabs.arrangedSubviews[current].bounds) }
     }
 
     @objc private func newTabClicked() { onNewTab() }
+    @objc private func refreshHover() { tabs.arrangedSubviews.forEach { ($0 as? TabButton)?.refreshHover() } }
 
     private func drag(_ index: Int, from press: NSEvent) {
         guard let window else { return }
@@ -75,6 +95,16 @@ final class TabStrip: FilledView {
     }
 }
 
+private final class SidewaysScrollView: NSScrollView {
+    // A plain mouse wheel only scrolls vertically, so the tab row turns it sideways.
+    override func scrollWheel(with event: NSEvent) {
+        guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return super.scrollWheel(with: event) }
+        let overflow = max(0, (documentView?.frame.width ?? 0) - contentView.bounds.width)
+        contentView.scroll(to: NSPoint(x: min(overflow, max(0, contentView.bounds.minX - event.scrollingDeltaY)), y: 0))
+        reflectScrolledClipView(contentView)
+    }
+}
+
 private final class TabButton: NSView {
     var onPress: (NSEvent) -> Void = { _ in }
     var onClose: () -> Void = {}
@@ -89,6 +119,8 @@ private final class TabButton: NSView {
         title.attributedStringValue = Theme.label(text, size: 11, weight: isCurrent ? .bold : .regular,
                                                   color: isCurrent ? Theme.foreground : Theme.muted)
         title.maximumNumberOfLines = 1
+        title.lineBreakMode = .byTruncatingTail
+        title.allowsExpansionToolTips = true
         title.alignment = .center
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         close.isHidden = !isCurrent
@@ -98,7 +130,7 @@ private final class TabButton: NSView {
         }
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 26),
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 110),
             preferredWidth,
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
@@ -113,7 +145,7 @@ private final class TabButton: NSView {
 
     private lazy var preferredWidth: NSLayoutConstraint = {
         let width = widthAnchor.constraint(equalToConstant: 180)
-        width.priority = .init(700)
+        width.priority = .init(490)
         return width
     }()
 
@@ -125,6 +157,11 @@ private final class TabButton: NSView {
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    func refreshHover() {
+        isHovered = isUnderMouse
+        close.refreshHover()
+    }
 
     override func mouseDown(with event: NSEvent) {
         onPress(event)

@@ -16,6 +16,7 @@ final class StatusBar: FilledView {
     private lazy var repoDivider = divider()
     private var folder = ""
     private var repo: RepoState?
+    private var wanted = Set<NSView>()
 
     init() {
         super.init(Theme.footer, line: .maxY)
@@ -34,13 +35,6 @@ final class StatusBar: FilledView {
         row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 14)
         row.detachesHiddenViews = true
         row.setClippingResistancePriority(.defaultLow, for: .horizontal)
-        // Narrow windows give up the least useful parts first; parent folders sit between 400 and 499.
-        row.setVisibilityPriority(.init(300), for: worktreeButton)
-        row.setVisibilityPriority(.init(350), for: claudeLabel)
-        row.setVisibilityPriority(.init(500), for: changes)
-        row.setVisibilityPriority(.init(600), for: claudeMascot)
-        row.setVisibilityPriority(.init(650), for: summary)
-        row.setVisibilityPriority(.init(700), for: branchButton)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
@@ -59,6 +53,7 @@ final class StatusBar: FilledView {
     func show(folder path: String) {
         folder = path
         parentCrumbs.forEach { $0.removeFromSuperview() }
+        wanted.subtract(parentCrumbs)
         parentCrumbs = []
         let home = FileLook.home
         let start = path == home || path.hasPrefix(home + "/") ? home : "/"
@@ -68,15 +63,15 @@ final class StatusBar: FilledView {
         }
         currentCrumb.caption = trail.last!.title
         currentCrumb.toolTip = path
-        for (index, folder) in trail.dropLast().enumerated() {
+        for folder in trail.dropLast() {
             let crumb = FlatButton(folder.title, target: self, action: #selector(crumbClicked(_:)))
             crumb.toolTip = folder.path
             let slash = text("/", color: Theme.border)
             for view in [crumb, slash] {
                 row.insertArrangedSubview(view, at: parentCrumbs.count)
                 row.setCustomSpacing(0, after: view)
-                row.setVisibilityPriority(.init(Float(min(400 + index, 499))), for: view)
                 parentCrumbs.append(view)
+                wanted.insert(view)
             }
         }
     }
@@ -88,10 +83,8 @@ final class StatusBar: FilledView {
     func show(repo state: RepoState?) {
         repo = state
         let visible = state != nil
-        branchButton.isHidden = !visible
-        changes.isHidden = !visible
-        worktreeButton.isHidden = !visible || (state?.worktrees.count ?? 0) < 2 && state?.isLinkedWorktree != true
-        repoDivider.isHidden = !visible
+        want([branchButton, changes, repoDivider], visible)
+        want([worktreeButton], visible && ((state?.worktrees.count ?? 0) > 1 || state?.isLinkedWorktree == true))
         guard let state else { return }
         let branch = state.branch ?? "detached"
         branchButton.caption = branch.count > 32 ? branch.prefix(15) + "…" + branch.suffix(16) : branch
@@ -105,8 +98,7 @@ final class StatusBar: FilledView {
     }
 
     func show(claude session: ClaudeSession?) {
-        claudeMascot.isHidden = session == nil
-        claudeLabel.isHidden = session == nil
+        want([claudeMascot, claudeLabel], session != nil)
         claudeMascot.isWorking = session?.isWorking == true
         guard let session else { return }
         let busyElsewhere = ClaudeSessions.shared.working.count
@@ -114,6 +106,31 @@ final class StatusBar: FilledView {
             : busyElsewhere > 0 ? "Claude idle · \(session.title) · \(busyElsewhere) working elsewhere" : "Claude idle · \(session.title)"
         claudeLabel.attributedStringValue = Theme.label(text, color: session.isWorking ? Theme.primary : Theme.muted)
         claudeMascot.toolTip = text
+    }
+
+    private func want(_ views: [NSView], _ isWanted: Bool) {
+        if isWanted { wanted.formUnion(views) } else { wanted.subtract(views) }
+        needsLayout = true
+    }
+
+    // Picks what fits from the bar's own width, like the top bar, so a narrow window drops whole items instead of clipping.
+    override func layout() {
+        let dropOrder: [[NSView]] = [[claudeLabel], [worktreeButton]] + stride(from: 0, to: parentCrumbs.count, by: 2).map { Array(parentCrumbs[$0..<min($0 + 2, parentCrumbs.count)]) } + [[changes], [claudeMascot]]
+        let optional = Set(dropOrder.joined()).union([branchButton, repoDivider])
+        var shown = Set(row.arrangedSubviews.filter { !optional.contains($0) || wanted.contains($0) })
+        for views in dropOrder where neededWidth(shown) > bounds.width { shown.subtract(views) }
+        for view in optional where view.isHidden == shown.contains(view) { view.isHidden = !shown.contains(view) }
+        super.layout()
+    }
+
+    private func neededWidth(_ shown: Set<NSView>) -> CGFloat {
+        let views = row.arrangedSubviews.filter(shown.contains)
+        return views.enumerated().reduce(row.edgeInsets.left + row.edgeInsets.right) { total, pair in
+            let width = pair.element === claudeLabel ? 120 : pair.element.fittingSize.width
+            let custom = row.customSpacing(after: pair.element)
+            let spacing = pair.offset == views.count - 1 ? 0 : custom == NSStackView.useDefaultSpacing ? row.spacing : custom
+            return total + width + spacing
+        }
     }
 
     @objc private func crumbClicked(_ sender: FlatButton) {
