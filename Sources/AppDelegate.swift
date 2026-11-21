@@ -9,7 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DevApps.warmUp()
         ClaudeSessions.shared.start()
         SearchIndex.shared.start()
-        if browsers.isEmpty { newBrowser(at: Preferences.lastFolder) }
+        // Links and files that launch Burrow arrive just after this, so the last folder only opens if nothing else did.
+        DispatchQueue.main.async { [self] in if browsers.isEmpty { newBrowser(at: Preferences.lastFolder) } }
         NSApp.activate()
     }
 
@@ -19,7 +20,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls { newBrowser(at: url.path) }
+        for url in urls {
+            guard let path = url.isFileURL ? url.path : linkedPath(url) else { continue }
+            newBrowser(at: path)
+        }
+    }
+
+    // burrow://open?path=~/work shows a folder, or a file selected in its folder; a link never launches anything.
+    private func linkedPath(_ link: URL) -> String? {
+        guard link.scheme == "burrow", link.host == "open",
+              let value = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "path" })?.value
+        else { return nil }
+        let path = ((value as NSString).expandingTildeInPath as NSString).standardizingPath
+        return path.hasPrefix("/") && FileManager.default.fileExists(atPath: path) ? path : nil
     }
 
     func keep(_ browser: BrowserController) {
@@ -34,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         newBrowser(at: (NSApp.keyWindow?.windowController as? BrowserController)?.folder ?? Preferences.lastFolder)
     }
 
-    private func newBrowser(at path: String) {
+    func newBrowser(at path: String) {
         let isFolder = FolderListing.item(atPath: path)?.isFolder == true
         let browser = BrowserController(folder: isFolder ? path : (path as NSString).deletingLastPathComponent)
         if !isFolder { browser.reveal(path) }

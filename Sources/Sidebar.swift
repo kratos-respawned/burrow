@@ -136,6 +136,8 @@ extension Sidebar {
     private func menu(forRow row: Int) -> NSMenu? {
         guard let place = (outline.item(atRow: row) as? PlaceBox)?.place, FolderListing.item(atPath: place.path)?.isFolder == true else { return nil }
         let menu = NSMenu()
+        FileMenu.openElsewhere(place.path).forEach(menu.addItem)
+        menu.addItem(.separator())
         menu.addItem(FileMenu.favorite(place.path))
         return menu
     }
@@ -176,6 +178,7 @@ private final class PlaceCell: NSTableCellView {
         title.allowsExpansionToolTips = true
         imageView = icon
         textField = title
+        NotificationCenter.default.addObserver(self, selector: #selector(applyColors), name: .themeChanged, object: nil)
         for view in [icon, title, mascot] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
@@ -205,7 +208,12 @@ private final class PlaceCell: NSTableCellView {
 
     override var backgroundStyle: NSView.BackgroundStyle { didSet { applyColors() } }
 
-    private func applyColors() {
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    @objc private func applyColors() {
         let selected = backgroundStyle == .emphasized
         // Selected rows draw tinted symbols white, so the colour goes into the symbol itself.
         imageView?.image = imageView?.image?.withSymbolConfiguration(.init(paletteColors: [selected ? Theme.onPrimary : Theme.primary]))

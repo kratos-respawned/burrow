@@ -16,6 +16,6 @@ identity=$(security find-identity -v -p codesigning | awk '/Apple Development/ {
 codesign -s "${identity:--}" --force build/Burrow.app
 if [ "$1" = "install" ]; then
   pkill -x Burrow || true
-  rm -rf ~/Applications/Burrow.app && mkdir -p ~/Applications && cp -R build/Burrow.app ~/Applications/
-  open ~/Applications/Burrow.app
+  rm -rf /Applications/Burrow.app && cp -R build/Burrow.app /Applications/
+  open /Applications/Burrow.app
 fi

@@ -193,6 +193,8 @@ extension BrowserController: NSTextFieldDelegate {
     }
 
     func newTab(_ sender: Any?) { newTab() }
+    func openInNewTab(_ sender: NSMenuItem) { (sender.representedObject as? String).map { newTab(folder: $0) } }
+    func openInNewWindow(_ sender: NSMenuItem) { (sender.representedObject as? String).map(AppDelegate.shared.newBrowser) }
     func closeTab(_ sender: Any?) { closeCurrentTab() }
     func showNextTab(_ sender: Any?) { showNextTab() }
     func showPreviousTab(_ sender: Any?) { showPreviousTab() }
@@ -255,6 +257,7 @@ enum FileMenu {
         guard items.count == 1, let item = items.first else { return addActions(forMany: items.count, to: menu, editor: editor) }
         let isFolder = item.isPlainFolder
         menu.addItem(entry("Open", #selector(BrowserController.openSelection(_:)), symbol: "arrow.up.forward.app"))
+        if isFolder { openElsewhere(item.path).forEach(menu.addItem) }
         if !isFolder { menu.addItem(openWith(item)) }
         if searching { menu.addItem(entry("Show in Enclosing Folder", #selector(BrowserController.showInEnclosingFolder(_:)), symbol: "folder")) }
         if isFolder { menu.addItem(favorite(item.path)) }
@@ -283,6 +286,14 @@ enum FileMenu {
         menu.addItem(.separator())
         menu.addItem(entry("Move \(count) Items to Trash", #selector(BrowserController.moveToTrash(_:)), symbol: "trash"))
         return menu
+    }
+
+    static func openElsewhere(_ path: String) -> [NSMenuItem] {
+        [entry("Open in New Tab", #selector(BrowserController.openInNewTab(_:)), symbol: "plus.rectangle.on.rectangle"),
+         entry("Open in New Window", #selector(BrowserController.openInNewWindow(_:)), symbol: "macwindow.badge.plus")].map { item in
+            item.representedObject = path
+            return item
+        }
     }
 
     static func favorite(_ path: String) -> NSMenuItem {

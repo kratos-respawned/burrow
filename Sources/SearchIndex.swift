@@ -68,9 +68,11 @@ final class SearchIndex {
     private var crawledFolder: (path: String, table: IndexTable)?
 
     private func rebuild() {
+        guard !isRebuilding else { return }
         isRebuilding = true
         let startedAt = lastSeenEventId
-        DispatchQueue.global(qos: .utility).async { [self] in
+        // Only the first index is rushed; later rebuilds stay on the efficiency cores so they never spin the fans.
+        DispatchQueue.global(qos: table == nil ? .utility : .background).async { [self] in
             let columns = Crawler(rules: rules) { count in self.publish(progress: count) }.crawl(roots: roots)
             try? IndexTable.write(columns, lastEventId: startedAt, rulesHash: rules.hash, to: file)
             let fresh = IndexTable.load(from: file) ?? IndexTable(columns: columns, lastEventId: startedAt, rulesHash: rules.hash)
@@ -81,6 +83,7 @@ final class SearchIndex {
                 changedWhileRebuilding = []
                 if !changed.isEmpty { apply(changedFolders: changed, rescanSubfolders: []) }
                 publish(progress: nil)
+                malloc_zone_pressure_relief(nil, 0)
             }
         }
     }

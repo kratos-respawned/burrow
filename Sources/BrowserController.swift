@@ -192,9 +192,9 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         AppDelegate.shared.forget(self)
     }
 
-    func newTab() {
+    func newTab(folder newFolder: String? = nil) {
         saveCurrentTab()
-        tabs.insert(BrowserTab(folder: folder), at: currentTab + 1)
+        tabs.insert(BrowserTab(folder: newFolder ?? folder), at: currentTab + 1)
         currentTab += 1
         restoreCurrentTab()
     }

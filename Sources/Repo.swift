@@ -36,6 +36,7 @@ enum Repo {
     }
 
     static func fullState(for quick: RepoState) -> RepoState {
+        guard !isDownloaded(quick.root) else { return quick }
         var state = quick
         if let status = git(["status", "--porcelain=v2", "--branch"], in: quick.root) { read(status: status, into: &state) }
         state.branches = git(["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"], in: quick.root)?
@@ -45,6 +46,7 @@ enum Repo {
     }
 
     static func switchBranch(_ branch: String, in root: String) -> String? {
+        guard !isDownloaded(root) else { return "This repo came from a download, so Burrow won't run git in it" }
         let result = run(["switch", branch], in: root)
         return result.succeeded ? nil : result.output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -54,6 +56,11 @@ enum Repo {
                           "/opt/homebrew/bin/git"]
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/git"
     }()
+
+    // A repo's own config can name commands git runs (fsmonitor, filters, hooks), so git never touches one that came from a download.
+    private static func isDownloaded(_ root: String) -> Bool {
+        [root, root + "/.git", root + "/.git/config"].contains { getxattr($0, "com.apple.quarantine", nil, 0, 0, 0) >= 0 }
+    }
 
     private static func linkedGitFolder(_ dotGitFile: String, root: String) -> String? {
         guard let text = try? String(contentsOfFile: dotGitFile, encoding: .utf8), text.hasPrefix("gitdir: ") else { return nil }
@@ -101,7 +108,7 @@ enum Repo {
     private static func run(_ arguments: [String], in folder: String) -> (succeeded: Bool, output: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: gitPath)
-        process.arguments = ["-C", folder, "--no-optional-locks"] + arguments
+        process.arguments = ["-C", folder, "--no-optional-locks", "-c", "core.fsmonitor=false"] + arguments
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe

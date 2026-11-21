@@ -33,7 +33,7 @@ cd burrow
 ./build.sh install
 ```
 
-You need the Xcode command line tools (`xcode-select --install`). The script runs the index self-check, builds, signs and copies Burrow to `~/Applications`, then starts it. For text search inside files, also run `brew install ripgrep`.
+You need the Xcode command line tools (`xcode-select --install`). The script runs the index self-check, builds, signs and copies Burrow to `/Applications`, then starts it. For text search inside files, also run `brew install ripgrep`.
 
 ## ✨ What it does
 
