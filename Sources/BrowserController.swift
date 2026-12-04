@@ -206,9 +206,9 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         AppDelegate.shared.forget(self)
     }
 
-    func newTab(folder newFolder: String? = nil) {
+    func newTab(folder newFolder: String? = nil, selecting selection: String? = nil) {
         saveCurrentTab()
-        tabs.insert(BrowserTab(folder: newFolder ?? folder), at: currentTab + 1)
+        tabs.insert(BrowserTab(folder: newFolder ?? folder, selection: selection), at: currentTab + 1)
         currentTab += 1
         restoreCurrentTab()
     }
@@ -266,8 +266,7 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
     }
 
     private func showTabs() {
-        tabStrip.show(tabs.map { $0.folder == "/" ? "Macintosh HD" : FileManager.default.displayName(atPath: $0.folder) },
-                      current: currentTab)
+        tabStrip.show(tabs.map(\.folder), current: currentTab)
     }
 
     private func show(repo state: RepoState?) {

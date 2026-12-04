@@ -212,9 +212,10 @@ private final class PlaceCell: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
+    private var place: Place?
+
     func show(_ place: Place) {
-        imageView?.image = NSImage(systemSymbolName: place.symbol, accessibilityDescription: place.title)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        self.place = place
         textField?.stringValue = place.title
         mascot.isHidden = !place.isClaudeWorking
         mascot.isWorking = place.isClaudeWorking
@@ -230,8 +231,10 @@ private final class PlaceCell: NSTableCellView {
 
     @objc private func applyColors() {
         let selected = backgroundStyle == .emphasized
-        // Selected rows draw tinted symbols white, so the colour goes into the symbol itself.
-        imageView?.image = imageView?.image?.withSymbolConfiguration(.init(paletteColors: [selected ? Theme.onPrimary : Theme.primary]))
+        guard let place else { return }
+        // A fresh image each time: the image view keeps the first colour it drew, and selected rows would draw a tinted symbol white.
+        imageView?.image = NSImage(systemSymbolName: place.symbol, accessibilityDescription: place.title)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [selected ? Theme.onPrimary : Theme.primary])))
         textField?.textColor = selected ? Theme.onPrimary : Theme.foreground
     }
 }

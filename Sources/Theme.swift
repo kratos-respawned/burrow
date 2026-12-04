@@ -30,8 +30,13 @@ enum Theme {
     }
 
     static func label(_ text: String, size: CGFloat = 10, weight: NSFont.Weight = .bold, color: NSColor = muted) -> NSAttributedString {
-        NSAttributedString(string: text.uppercased(), attributes: [.font: mono(size, weight), .foregroundColor: color, .kern: 0.8,
-                                                                    .paragraphStyle: singleLine])
+        // Letters whose capital is two letters, like ß, stay as they are, so a name never changes spelling.
+        let capitals = String(text.map { letter -> Character in
+            let capital = letter.uppercased()
+            return capital.count == 1 ? Character(capital) : letter
+        })
+        return NSAttributedString(string: capitals, attributes: [.font: mono(size, weight), .foregroundColor: color, .kern: 0.8,
+                                                                 .paragraphStyle: singleLine])
     }
 
     private static let singleLine: NSParagraphStyle = {
