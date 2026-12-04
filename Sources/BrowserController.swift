@@ -23,6 +23,11 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         FlatButton("Claude", symbol: "sparkle", target: self, action: #selector(startClaude(_:))),
         FlatButton("Preview", symbol: "sidebar.right", target: self, action: #selector(togglePreview(_:))),
     ]
+    lazy var shelfButtons = [
+        FlatButton("AirDrop", symbol: "dot.radiowaves.left.and.right", target: self, action: #selector(airDropShelf(_:))),
+        FlatButton("Share by Link", symbol: "qrcode", target: self, action: #selector(shareShelf(_:))),
+    ]
+    var topBar: TopBar!
     private let sidebar = Sidebar()
     let statusBar = StatusBar()
     private let preview = PreviewPane()
@@ -32,6 +37,7 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
     private var watcher: FolderWatcher?
     private var back: [String] = []
     private var forward: [String] = []
+    private var searchRefreshPending = false
     private var tabs: [BrowserTab]
     private var currentTab = 0
     private(set) var folderItems: [FileItem] = []
@@ -40,6 +46,7 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
     private var sort = FileSort(foldersFirst: Config.current.foldersFirst)
 
     var isSearching: Bool { !searchField.stringValue.isEmpty }
+    var isOnShelf: Bool { folder == Shelf.folder }
     var canGoBack: Bool { !back.isEmpty }
     var canGoForward: Bool { !forward.isEmpty }
 
@@ -81,6 +88,8 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         Preferences.lastFolder = path
         files.folder = path
         clearSearch()
+        files.showsFolderColumn = isOnShelf
+        topBar.unavailable = isOnShelf ? Array(appButtons.prefix(2)) : shelfButtons
         window?.title = path == "/" ? "Macintosh HD" : FileManager.default.displayName(atPath: path)
         titleLabel.stringValue = window?.title ?? ""
         tabs[currentTab].folder = path
@@ -101,12 +110,17 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
     }
 
     func reload(selecting path: String? = nil, then finished: @escaping () -> Void = {}) {
-        loader.load(folder, sort: sort, showHidden: Preferences.showHidden) { [weak self] items in
+        let loaded: ([FileItem]) -> Void = { [weak self] items in
             guard let self else { return }
             folderItems = items
             if !isSearching { files.show(items, selecting: path) }
             showSummary()
             finished()
+        }
+        if isOnShelf {
+            loader.sort(Shelf.shared.files, by: sort, done: loaded)
+        } else {
+            loader.load(folder, sort: sort, showHidden: Preferences.showHidden, done: loaded)
         }
     }
 
@@ -288,7 +302,7 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         content.topBarLeading = max(10, titlebarControlsEnd + 10 - content.view.convert(NSPoint.zero, to: nil).x)
         let isCompact = window.frame.width - (sidebarItem.isCollapsed ? 0 : sidebar.view.frame.width) < 1000
         guard isCompact != appButtons[0].isCompact else { return }
-        appButtons.forEach { $0.isCompact = isCompact }
+        (appButtons + shelfButtons).forEach { $0.isCompact = isCompact }
     }
 
     func show(layout: FileLayout) {
@@ -333,6 +347,8 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         statusBar.onSwitchBranch = { [weak self] branch in self?.switchBranch(branch) }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(claudeChanged), name: .claudeSessionsChanged, object: nil)
+        center.addObserver(self, selector: #selector(shelfChanged), name: .shelfChanged, object: nil)
+        Shelf.shared.start()
         center.addObserver(self, selector: #selector(hiddenChanged), name: .showHiddenChanged, object: nil)
         center.addObserver(self, selector: #selector(indexChanged), name: .searchIndexChanged, object: nil)
         center.addObserver(self, selector: #selector(favoritesChanged), name: .favoritesChanged, object: nil)
@@ -345,6 +361,10 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         statusBar.show(claude: ClaudeSessions.shared.session(containing: folder))
     }
 
+    @objc private func shelfChanged() {
+        if isOnShelf { reload() }
+    }
+
     @objc private func favoritesChanged() {
         showSidebar()
     }
@@ -353,8 +373,16 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         reload()
     }
 
+    // The index changes every half second while files churn, and each search uses every core.
     @objc private func indexChanged() {
-        if isSearching { search() } else { showSummary() }
+        guard isSearching else { return showSummary() }
+        guard !searchRefreshPending else { return }
+        searchRefreshPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            searchRefreshPending = false
+            if isSearching { search() }
+        }
     }
 
     private func showSidebar() {
@@ -363,7 +391,8 @@ final class BrowserController: NSWindowController, NSWindowDelegate {
         let claude = ClaudeSessions.shared.running.map {
             Place(title: $0.title, path: $0.cwd, symbol: "sparkle", isClaudeWorking: $0.isWorking)
         }
-        let groups = [PlaceGroup(title: "Favorites", places: favorites),
+        let shelf = Place(title: "Shelf", path: Shelf.folder, symbol: "tray.full")
+        let groups = [PlaceGroup(title: "Favorites", places: favorites + [shelf]),
                       PlaceGroup(title: "Claude", places: claude),
                       PlaceGroup(title: "Locations", places: volumes)].filter { !$0.places.isEmpty }
         sidebar.show(groups, highlighting: folder)
@@ -408,6 +437,7 @@ extension BrowserController: FileListDelegate {
     }
 
     func fileList(drop urls: [URL], into folder: String, copy: Bool) {
+        if folder == Shelf.folder { return Shelf.shared.add(urls.map(\.path)) }
         FileOperations.transfer(urls, into: folder, forceCopy: copy) { [weak self] in self?.present($0) }
     }
 
@@ -427,7 +457,7 @@ extension BrowserController: FileListDelegate {
     }
 
     func fileList(menuFor items: [FileItem]) -> NSMenu {
-        FileMenu.make(for: items, in: folder, searching: isSearching)
+        isOnShelf ? FileMenu.make(forShelf: items) : FileMenu.make(for: items, in: folder, searching: isSearching)
     }
 }
 

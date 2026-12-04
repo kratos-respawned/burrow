@@ -28,8 +28,13 @@ final class FileList: FileView {
         table.whenScrolled(scroll, call: #selector(FileTableView.refreshHover))
     }
 
+    // reloadData() throws away every row view and builds them again; refilling the shown rows keeps them.
     override func reloadContent() {
-        table.reloadData()
+        table.noteNumberOfRowsChanged()
+        var shownRows = IndexSet()
+        table.enumerateAvailableRowViews { _, row in if items.indices.contains(row) { shownRows.insert(row) } }
+        table.reloadData(forRowIndexes: shownRows, columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
+        table.refreshHover()
     }
 
     override func selectIndexes(_ indexes: IndexSet) {

@@ -83,6 +83,7 @@ private final class TextSearchRun {
     private func arguments(for root: String) -> [String] {
         var arguments = ["--no-config", "--files-with-matches", "--fixed-strings", "--smart-case", "--no-messages", "--max-filesize", "4M"]
         for name in rules.folderNames { arguments += ["--glob", "!\(name)/"] }
+        for package in FolderListing.knownPackages { arguments += ["--glob", "!*.\(package)/"] }
         for path in rules.paths where path.hasPrefix(root + "/") { arguments += ["--glob", "!" + path.dropFirst(root.count)] }
         return arguments + ["--", text, "."]
     }

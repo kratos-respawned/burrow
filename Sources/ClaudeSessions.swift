@@ -39,30 +39,50 @@ final class ClaudeSessions {
             source.resume()
             folderWatch = source
         }
-        // Claude rewrites a session file in place when its status flips, which a folder watch does not see.
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + statusCheckEvery, repeating: statusCheckEvery, leeway: .seconds(1))
-        timer.setEventHandler { [weak self] in self?.refresh() }
-        timer.resume()
-        statusCheck = timer
     }
 
     private let sessionsFolder = URL(fileURLWithPath: FileLook.home + "/.claude/sessions")
     private let queue = DispatchQueue(label: "claude-sessions", qos: .utility)
-    private let statusCheckEvery = 2.0
     private var folderWatch: DispatchSourceFileSystemObject?
-    private var statusCheck: DispatchSourceTimer?
+    private var sessionWatches: [DispatchSourceProtocol] = []
 
     private func refresh() {
         queue.async { [self] in
-            let files = (try? FileManager.default.contentsOfDirectory(at: sessionsFolder, includingPropertiesForKeys: nil)) ?? []
-            let found = files.filter { $0.pathExtension == "json" }.compactMap(read).sorted { $0.pid < $1.pid }
+            let files = ((try? FileManager.default.contentsOfDirectory(at: sessionsFolder, includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.pathExtension == "json" }
+            let live = files.compactMap { file in read(file).map { (file, $0) } }
+            watch(live)
+            let found = live.map(\.1).sorted { $0.pid < $1.pid }
             DispatchQueue.main.async { [self] in
                 guard found != running else { return }
                 running = found
                 NotificationCenter.default.post(name: .claudeSessionsChanged, object: nil)
             }
         }
+    }
+
+    // Claude rewrites a session file in place when its status flips, and a session can end without removing its file;
+    // the folder watch sees neither.
+    private func watch(_ live: [(file: URL, session: ClaudeSession)]) {
+        sessionWatches.forEach { $0.cancel() }
+        sessionWatches = live.compactMap { changes(of: $0.file) } + live.map { ending(of: $0.session.pid) }
+    }
+
+    private func changes(of file: URL) -> DispatchSourceProtocol? {
+        let descriptor = open(file.path, O_EVTONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .extend, .delete, .rename], queue: queue)
+        source.setEventHandler { [weak self] in self?.refresh() }
+        source.setCancelHandler { close(descriptor) }
+        source.resume()
+        return source
+    }
+
+    private func ending(of pid: Int32) -> DispatchSourceProtocol {
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
+        source.setEventHandler { [weak self] in self?.refresh() }
+        source.resume()
+        return source
     }
 
     private func read(_ file: URL) -> ClaudeSession? {

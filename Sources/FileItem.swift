@@ -39,8 +39,8 @@ enum FolderListing {
                         isHidden: entry.isHidden, size: entry.isFolder ? 0 : entry.size, modified: entry.modified)
     }
 
-    private static let knownPackages: Set<String> = ["app", "bundle", "framework", "xcodeproj", "xcworkspace",
-                                                     "playground", "photoslibrary", "rtfd", "pages", "numbers", "key"]
+    static let knownPackages: Set<String> = ["app", "bundle", "framework", "xcodeproj", "xcworkspace",
+                                             "playground", "photoslibrary", "rtfd", "pages", "numbers", "key"]
 
     static func isPackageName(_ name: String) -> Bool {
         knownPackages.contains((name as NSString).pathExtension.lowercased())

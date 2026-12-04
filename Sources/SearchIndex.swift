@@ -7,11 +7,12 @@ extension Notification.Name {
 
 final class SearchIndex {
     static let shared = SearchIndex()
+    static let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].path + "/Burrow/index"
     private(set) var progress: Int?
 
     func start() {
         queue.async { [self] in
-            if let saved = IndexTable.load(from: file), saved.rulesHash == rules.hash {
+            if let saved = IndexTable.load(from: Self.file), saved.rulesHash == rules.hash {
                 table = saved
                 watchChanges(since: saved.lastEventId)
             } else {
@@ -44,20 +45,13 @@ final class SearchIndex {
     }
 
     func forgetFolderSearch() {
-        queue.async { [self] in
-            guard crawledFolder != nil else { return }
-            crawledFolder = nil
-            // Return the crawl's freed pages now rather than whenever the system feels memory pressure.
-            malloc_zone_pressure_relief(nil, 0)
-        }
+        queue.async { [self] in crawledFolder = nil }
     }
 
     private let queue = DispatchQueue(label: "search-index", qos: .userInitiated)
-    private let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].path + "/Burrow/index"
     private let rules = SkipRules(Config.current)
     private let roots = Config.current.searchRoots.map(Config.expand)
     private let resultLimit = 300
-    private let candidatesPerSlice = 400
     private let latestSearch = Locked(0)
     private var table: IndexTable?
     private var stream: FSEventStreamRef?
@@ -74,8 +68,8 @@ final class SearchIndex {
         // Only the first index is rushed; later rebuilds stay on the efficiency cores so they never spin the fans.
         DispatchQueue.global(qos: table == nil ? .utility : .background).async { [self] in
             let columns = Crawler(rules: rules) { count in self.publish(progress: count) }.crawl(roots: roots)
-            try? IndexTable.write(columns, lastEventId: startedAt, rulesHash: rules.hash, to: file)
-            let fresh = IndexTable.load(from: file) ?? IndexTable(columns: columns, lastEventId: startedAt, rulesHash: rules.hash)
+            try? IndexTable.write(columns, lastEventId: startedAt, rulesHash: rules.hash, to: Self.file)
+            let fresh = IndexTable.load(from: Self.file) ?? IndexTable(columns: columns, lastEventId: startedAt, rulesHash: rules.hash)
             queue.async { [self] in
                 table = fresh
                 isRebuilding = false
@@ -83,7 +77,6 @@ final class SearchIndex {
                 changedWhileRebuilding = []
                 if !changed.isEmpty { apply(changedFolders: changed, rescanSubfolders: []) }
                 publish(progress: nil)
-                malloc_zone_pressure_relief(nil, 0)
             }
         }
     }
@@ -97,11 +90,6 @@ final class SearchIndex {
 }
 
 extension SearchIndex {
-    private struct Candidate {
-        let id: UInt32
-        var score: Int32
-    }
-
     private func indexedFolderId(_ folder: String, in table: IndexTable) -> UInt32? {
         guard !rules.skips(path: folder), roots.contains(where: { folder == $0 || folder.hasPrefix($0 + "/") }) else { return nil }
         if let cached = scopeCache, cached.table == ObjectIdentifier(table), cached.path == folder { return cached.id }
@@ -120,69 +108,11 @@ extension SearchIndex {
     }
 
     private func rank(_ query: SearchQuery, in table: IndexTable, scope: UInt32?) -> [FileItem] {
-        let candidates = table.withViews { views in
-            views.flatMap { view in topMatches(query, in: view, table: table, scope: scope) }
-        }
-        let now = UInt32(Date().timeIntervalSince1970)
-        let ranked = candidates
-            .map { Candidate(id: $0.id, score: $0.score + recencyBonus(table.modified(of: $0.id), now: now) - Int32(table.depth(of: $0.id) * 4)) }
-            .sorted { $0.score > $1.score }
-        return ranked.lazy.map { table.path(of: $0.id) }
+        table.bestMatches(for: query, within: scope).lazy
+            .map(table.path(of:))
             .compactMap(FolderListing.item(atPath:))
             .prefix(resultLimit)
             .map { $0 }
-    }
-
-    private func topMatches(_ query: SearchQuery, in view: ColumnView, table: IndexTable, scope: UInt32?) -> [Candidate] {
-        guard view.count > 0 else { return [] }
-        let slices = ProcessInfo.processInfo.activeProcessorCount * 4
-        let sliceSize = (view.count + slices - 1) / slices
-        let found = Locked([Candidate]())
-        query.name.withUnsafeBufferPointer { name in
-            DispatchQueue.concurrentPerform(iterations: slices) { slice in
-                let start = slice * sliceSize, end = min(start + sliceSize, view.count)
-                guard start < end else { return }
-                var best: [Candidate] = []
-                var worst = Int32.min
-                for local in start..<end {
-                    guard view.parents[local] != IndexTable.noParent, let score = NameMatch.score(name, view.name(local)) else { continue }
-                    guard best.count < candidatesPerSlice || score > worst else { continue }
-                    let id = UInt32(view.firstId + local)
-                    guard table.isAlive(id), passes(query, scope: scope, id: id, table: table) else { continue }
-                    if best.count < candidatesPerSlice {
-                        best.append(Candidate(id: id, score: score))
-                    } else if let weakest = best.indices.min(by: { best[$0].score < best[$1].score }) {
-                        best[weakest] = Candidate(id: id, score: score)
-                    }
-                    if best.count == candidatesPerSlice { worst = best.lazy.map(\.score).min() ?? .min }
-                }
-                found.withLock { $0.append(contentsOf: best) }
-            }
-        }
-        return found.withLock { $0 }
-    }
-
-    private func passes(_ query: SearchQuery, scope: UInt32?, id: UInt32, table: IndexTable) -> Bool {
-        guard scope != nil || !query.folders.isEmpty else { return true }
-        var unmatched = query.folders, insideScope = scope == nil
-        var current = table.parent(of: id)
-        while current != IndexTable.noParent {
-            if current == scope { insideScope = true }
-            if !unmatched.isEmpty {
-                let name = Array(table.name(of: current).utf8)
-                unmatched.removeAll { term in name.withUnsafeBufferPointer { NameMatch.contains(term, $0) } }
-            }
-            current = table.parent(of: current)
-        }
-        return insideScope && unmatched.isEmpty
-    }
-
-    private func recencyBonus(_ modified: UInt32, now: UInt32) -> Int32 {
-        let age = now > modified ? now - modified : 0
-        if age < 86_400 { return 60 }
-        if age < 7 * 86_400 { return 40 }
-        if age < 30 * 86_400 { return 20 }
-        return 0
     }
 }
 
@@ -223,22 +153,29 @@ extension SearchIndex {
 
     private func apply(changedFolders: Set<String>, rescanSubfolders: Set<String>) {
         guard let table else { return }
-        var remaining = changedFolders
-        while !remaining.isEmpty {
-            let found = table.folderIds(for: remaining)
-            let children = table.children(of: Set(found.values))
-            for (path, id) in found.sorted(by: { $0.key.count < $1.key.count }) {
-                rescan(path, id: id, known: children[id] ?? [], fullDepth: rescanSubfolders.contains(path), in: table)
-            }
-            let missing = remaining.subtracting(found.keys)
-            remaining = Set(missing.map { ($0 as NSString).deletingLastPathComponent }
-                .filter { parent in parent.count > 1 && !found.keys.contains(parent) && roots.contains { parent.hasPrefix($0) } })
+        let found = table.folderIds(for: changedFolders.union(changedFolders.flatMap(ancestors)))
+        let targets = Set(changedFolders.compactMap { path in ([path] + ancestors(of: path)).first { found[$0] != nil } })
+            .compactMap { path in found[path].map { (path: path, id: $0) } }
+        let children = table.children(of: Set(targets.map(\.id)))
+        // A full-depth rescan of a parent replaces its subfolders, so their old ids are dead by the time we reach them.
+        for target in targets.sorted(by: { $0.path.count < $1.path.count }) where table.isAlive(target.id) {
+            rescan(target.path, id: target.id, known: children[target.id] ?? [], fullDepth: rescanSubfolders.contains(target.path), in: table)
         }
         scheduleSave()
         publish(progress: nil)
     }
 
+    private func ancestors(of path: String) -> [String] {
+        var found: [String] = [], current = path
+        while true {
+            current = (current as NSString).deletingLastPathComponent
+            guard current.count > 1, roots.contains(where: { current.hasPrefix($0) }) else { return found }
+            found.append(current)
+        }
+    }
+
     private func rescan(_ path: String, id: UInt32, known: [UInt32], fullDepth: Bool, in table: IndexTable) {
+        guard !table.flags(of: id).contains(.package) else { return }
         var existing = Dictionary(known.map { (table.name(of: $0), $0) }, uniquingKeysWith: { first, _ in first })
         for entry in FolderReader.entries(in: path) {
             if let previous = existing.removeValue(forKey: entry.name) {
@@ -261,17 +198,19 @@ extension SearchIndex {
         for child in FolderReader.entries(in: path) { add(child, at: path + "/" + child.name, parent: id, in: table) }
     }
 
+    // Later changes don't postpone a save, so steady churn still saves and the unsaved part stays small.
     private func scheduleSave() {
-        pendingSave?.cancel()
+        guard pendingSave == nil else { return }
         let save = DispatchWorkItem { [self] in
+            pendingSave = nil
             guard let current = table, current.unsavedChanges > 0 else { return }
             let columns = current.compacted()
-            guard (try? IndexTable.write(columns, lastEventId: current.lastEventId, rulesHash: rules.hash, to: file)) != nil,
-                  let reloaded = IndexTable.load(from: file) else { return }
+            guard (try? IndexTable.write(columns, lastEventId: current.lastEventId, rulesHash: rules.hash, to: Self.file)) != nil,
+                  let reloaded = IndexTable.load(from: Self.file) else { return }
             table = reloaded
         }
         pendingSave = save
-        queue.asyncAfter(deadline: .now() + 20, execute: save)
+        queue.asyncAfter(deadline: .now() + 30, execute: save)
     }
 }
 

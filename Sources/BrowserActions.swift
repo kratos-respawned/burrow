@@ -35,7 +35,7 @@ extension BrowserController: NSTextFieldDelegate {
         SearchIndex.shared.forgetFolderSearch()
         guard files.showsFolderColumn || isSearching else { return }
         searchField.stringValue = ""
-        files.showsFolderColumn = false
+        files.showsFolderColumn = isOnShelf
         files.show(folderItems)
         reload()
     }
@@ -164,6 +164,7 @@ extension BrowserController: NSTextFieldDelegate {
     func moveToTrash(_ sender: Any?) {
         let urls = files.selectedItems.map(\.url)
         guard !urls.isEmpty else { return }
+        if isOnShelf { return Shelf.shared.remove(urls.map(\.path)) }
         FileOperations.trash(urls) { [weak self] in self?.present($0) }
     }
 
@@ -184,6 +185,11 @@ extension BrowserController: NSTextFieldDelegate {
         NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
     }
 
+    func addToShelf(_ sender: Any?) { Shelf.shared.add(files.selectedItems.map(\.path)) }
+    func airDropShelf(_ sender: Any?) { Shelf.shared.airDrop() }
+    func shareShelf(_ sender: Any?) { Shelf.shared.shareByLink() }
+    func clearShelf(_ sender: Any?) { Shelf.shared.clear() }
+
     func paste(_ sender: Any?) { pasteFiles(moving: false) }
     func pasteMovingFiles(_ sender: Any?) { pasteFiles(moving: true) }
 
@@ -202,6 +208,7 @@ extension BrowserController: NSTextFieldDelegate {
     private func pasteFiles(moving: Bool) {
         guard let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
               !urls.isEmpty else { return NSSound.beep() }
+        if isOnShelf { return Shelf.shared.add(urls.map(\.path)) }
         let destination = folder
         if moving {
             FileOperations.transfer(urls, into: destination, forceCopy: false) { [weak self] in self?.present($0) }
@@ -222,9 +229,12 @@ extension BrowserController: NSMenuItemValidation {
         let isArrowKey = item.keyEquivalent.unicodeScalars.contains { (0xF700...0xF703).contains($0.value) }
         if isArrowKey, window?.firstResponder is NSText { return false }
         switch item.action {
-        case #selector(openSelection(_:)), #selector(moveToTrash(_:)), #selector(duplicate(_:)), #selector(copy(_:)),
-             #selector(quickLook(_:)), #selector(rename(_:)), #selector(showInEnclosingFolder(_:)):
+        case #selector(openSelection(_:)), #selector(moveToTrash(_:)), #selector(duplicate(_:)), #selector(copy(_:)), #selector(addToShelf(_:)),
+             #selector(quickLook(_:)), #selector(showInEnclosingFolder(_:)):
             return hasSelection
+        case #selector(rename(_:)): return hasSelection && !isOnShelf
+        case #selector(newFolder(_:)), #selector(openInTerminal(_:)), #selector(startClaude(_:)): return !isOnShelf
+        case #selector(airDropShelf(_:)), #selector(shareShelf(_:)), #selector(clearShelf(_:)): return !Shelf.shared.files.isEmpty
         case #selector(goBack(_:)): return canGoBack
         case #selector(goForward(_:)): return canGoForward
         case #selector(toggleHidden(_:)):
@@ -271,8 +281,36 @@ enum FileMenu {
         menu.addItem(entry("Duplicate", #selector(BrowserController.duplicate(_:)), symbol: "plus.square.on.square"))
         menu.addItem(entry("Copy", #selector(BrowserController.copy(_:)), symbol: "doc.on.doc"))
         menu.addItem(entry("Copy Path", #selector(BrowserController.copyPath(_:)), symbol: "link"))
+        menu.addItem(entry("Add to AirDrop Shelf", #selector(BrowserController.addToShelf(_:)), symbol: "square.and.arrow.up.on.square"))
         menu.addItem(.separator())
         menu.addItem(entry("Move to Trash", #selector(BrowserController.moveToTrash(_:)), symbol: "trash"))
+        return menu
+    }
+
+    /// The shelf lists files from anywhere, so removing takes the place of trashing and nothing is created inside it.
+    static func make(forShelf items: [FileItem]) -> NSMenu {
+        guard !items.isEmpty else { return shelf() }
+        let menu = NSMenu()
+        let count = items.count == 1 ? "" : " \(items.count) Items"
+        menu.addItem(entry("Open\(count)", #selector(BrowserController.openSelection(_:)), symbol: "arrow.up.forward.app"))
+        if items.count == 1 {
+            menu.addItem(entry("Show in Enclosing Folder", #selector(BrowserController.showInEnclosingFolder(_:)), symbol: "folder"))
+        }
+        menu.addItem(entry("Quick Look\(count)", #selector(BrowserController.quickLook(_:)), symbol: "eye"))
+        menu.addItem(entry("Copy\(count)", #selector(BrowserController.copy(_:)), symbol: "doc.on.doc"))
+        menu.addItem(entry(items.count == 1 ? "Copy Path" : "Copy \(items.count) Paths", #selector(BrowserController.copyPath(_:)), symbol: "link"))
+        menu.addItem(.separator())
+        menu.addItem(entry("Remove\(count) from Shelf", #selector(BrowserController.moveToTrash(_:)), symbol: "minus.circle"))
+        return menu
+    }
+
+    static func shelf() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(entry("AirDrop Shelf", #selector(BrowserController.airDropShelf(_:)), symbol: "dot.radiowaves.left.and.right"))
+        menu.addItem(entry("Share Shelf by Link", #selector(BrowserController.shareShelf(_:)), symbol: "qrcode"))
+        menu.addItem(.separator())
+        menu.addItem(entry("Paste", #selector(BrowserController.paste(_:)), symbol: "doc.on.clipboard"))
+        menu.addItem(entry("Clear Shelf", #selector(BrowserController.clearShelf(_:)), symbol: "xmark.circle"))
         return menu
     }
 
@@ -283,6 +321,7 @@ enum FileMenu {
         menu.addItem(entry("Duplicate \(count) Items", #selector(BrowserController.duplicate(_:)), symbol: "plus.square.on.square"))
         menu.addItem(entry("Copy \(count) Items", #selector(BrowserController.copy(_:)), symbol: "doc.on.doc"))
         menu.addItem(entry("Copy \(count) Paths", #selector(BrowserController.copyPath(_:)), symbol: "link"))
+        menu.addItem(entry("Add \(count) Items to AirDrop Shelf", #selector(BrowserController.addToShelf(_:)), symbol: "square.and.arrow.up.on.square"))
         menu.addItem(.separator())
         menu.addItem(entry("Move \(count) Items to Trash", #selector(BrowserController.moveToTrash(_:)), symbol: "trash"))
         return menu

@@ -33,6 +33,7 @@ final class Sidebar: NSViewController {
         outline.dataSource = self
         outline.delegate = self
         outline.menuForRow = { [weak self] row in self?.menu(forRow: row) }
+        outline.registerForDraggedTypes([.fileURL])
         let scroll = NSScrollView()
         scroll.documentView = outline
         outline.whenScrolled(scroll, call: #selector(PlainOutlineView.refreshHover))
@@ -100,6 +101,18 @@ extension Sidebar: NSOutlineViewDataSource, NSOutlineViewDelegate {
     func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool { item is GroupBox }
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool { item is PlaceBox }
 
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        guard let shelf = item as? PlaceBox, shelf.place.path == Shelf.folder else { return [] }
+        outlineView.setDropItem(shelf, dropChildIndex: NSOutlineViewDropOnItemIndex)
+        return .copy
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        Shelf.shared.add(urls.map(\.path))
+        return !urls.isEmpty
+    }
+
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         if let group = item as? GroupBox {
             let header = NSTableCellView()
@@ -134,7 +147,9 @@ extension Sidebar: NSOutlineViewDataSource, NSOutlineViewDelegate {
 
 extension Sidebar {
     private func menu(forRow row: Int) -> NSMenu? {
-        guard let place = (outline.item(atRow: row) as? PlaceBox)?.place, FolderListing.item(atPath: place.path)?.isFolder == true else { return nil }
+        guard let place = (outline.item(atRow: row) as? PlaceBox)?.place else { return nil }
+        if place.path == Shelf.folder { return FileMenu.shelf() }
+        guard FolderListing.item(atPath: place.path)?.isFolder == true else { return nil }
         let menu = NSMenu()
         FileMenu.openElsewhere(place.path).forEach(menu.addItem)
         menu.addItem(.separator())
