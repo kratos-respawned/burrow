@@ -22,8 +22,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
             guard let path = url.isFileURL ? url.path : linkedPath(url) else { continue }
-            newBrowser(at: path)
+            show(path)
         }
+    }
+
+    private func show(_ path: String) {
+        guard let browser = NSApp.orderedWindows.lazy.compactMap({ $0.windowController as? BrowserController }).first
+        else { return newBrowser(at: path) }
+        let isFolder = FolderListing.item(atPath: path)?.isFolder == true
+        browser.newTab(folder: isFolder ? path : (path as NSString).deletingLastPathComponent, selecting: isFolder ? nil : path)
+        browser.showWindow(nil)
+        NSApp.activate()
     }
 
     // burrow://open?path=~/work shows a folder, or a file selected in its folder; a link never launches anything.

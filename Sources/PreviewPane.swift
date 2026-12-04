@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 final class PreviewPane: NSViewController {
     private let nameLabel = NSTextField(labelWithString: "")
-    private let detailsLabel = NSTextField(labelWithString: "")
+    private let detailsLabel = NSTextField(wrappingLabelWithString: "")
     private let icon = NSImageView()
     private let quickLook = QLPreviewView(frame: .zero, style: .compact)!
     private let textScroll = NSTextView.scrollableTextView()
@@ -18,6 +18,7 @@ final class PreviewPane: NSViewController {
         nameLabel.textColor = Theme.foreground
         nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.allowsExpansionToolTips = true
+        detailsLabel.isSelectable = false
         detailsLabel.maximumNumberOfLines = 3
         detailsLabel.alignment = .center
         icon.imageScaling = .scaleProportionallyUpOrDown
@@ -42,7 +43,9 @@ final class PreviewPane: NSViewController {
         NSLayoutConstraint.activate([
             icon.widthAnchor.constraint(equalToConstant: 72),
             icon.heightAnchor.constraint(equalToConstant: 72),
+            header.widthAnchor.constraint(equalTo: stack.widthAnchor),
             nameLabel.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -28),
+            detailsLabel.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor, constant: -28),
         ])
         let background = FilledView(Theme.sidebar, line: .minX)
         stack.translatesAutoresizingMaskIntoConstraints = false
