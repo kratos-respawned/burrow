@@ -9,7 +9,7 @@ struct Config: Codable {
     var favorites = ["~", "~/Desktop", "~/Downloads", "~/Documents", "/Applications", "~/Desktop/work", "~/hehe"]
     var searchRoots = ["~", "/Applications"]
     var skippedFolderNames = ["node_modules", ".git", "build", "dist", ".next", ".nuxt", "out", "target", "DerivedData",
-                              "Pods", ".gradle", "__pycache__", ".venv", "venv", ".turbo", ".cache", "coverage", ".build"]
+                              "Pods", ".gradle", "__pycache__", ".venv", "venv", ".turbo", ".cache", "coverage", ".build", ".hop-trash"]
     var skippedPaths = ["~/Library", "~/.Trash", "~/OrbStack"]
     var skipHiddenFoldersInHome = true
 

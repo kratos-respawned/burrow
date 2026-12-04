@@ -62,12 +62,16 @@ extension BrowserController: NSToolbarDelegate {
     func makeTopBar() -> TopBar {
         let search = SearchBox(field: searchField, clear: clearSearchButton, scope: [searchTextButton, searchHereButton, searchEverywhereButton])
         let terminal = DevApps.name(of: DevApps.terminal)
-        return TopBar(back: backButton, forward: forwardButton, title: titleLabel, search: search, commands: self, extras: [
+        let bar = TopBar(back: backButton, forward: forwardButton, title: titleLabel, search: search, commands: self, extras: [
             (row([listButton, gridButton], spacing: 0), [("View as List", #selector(showAsList(_:))), ("View as Grid", #selector(showAsGrid(_:)))]),
             (appButtons[0], [("Open in \(terminal)", #selector(openInTerminal(_:)))]),
             (appButtons[1], [("Start Claude Here", #selector(startClaude(_:)))]),
+            (shelfButtons[0], [("AirDrop Shelf", #selector(airDropShelf(_:)))]),
+            (shelfButtons[1], [("Share Shelf by Link", #selector(shareShelf(_:)))]),
             (appButtons[2], [("Preview", #selector(togglePreview(_:)))]),
         ])
+        topBar = bar
+        return bar
     }
 
     private func row(_ views: [NSView], spacing: CGFloat) -> NSStackView {
@@ -86,6 +90,8 @@ final class TopBar: NSView {
     private let extras: [(view: NSView, commands: [(String, Selector)])]
     private weak var target: AnyObject?
     private lazy var moreButton = FlatButton("", symbol: "ellipsis", target: self, action: #selector(showMore))
+    /// Extras that make no sense in the current folder; they stay hidden whatever the width.
+    var unavailable: [NSView] = [] { didSet { needsLayout = true } }
 
     init(back: NSView, forward: NSView, title: NSTextField, search: NSView, commands target: AnyObject, extras: [(NSView, [(String, Selector)])]) {
         fixedViews = [back, forward]
@@ -118,24 +124,26 @@ final class TopBar: NSView {
     override func layout() {
         let spacing = row.spacing
         let fixed = fixedViews.reduce(0) { $0 + $1.fittingSize.width } + 2 + 10 + Self.shortestTitle + spacing * 2 + Self.narrowestSearch
-        let widths = extras.map { $0.view.fittingSize.width + spacing }
+        let available = extras.indices.filter { index in !unavailable.contains { $0 === extras[index].view } }
+        let widths = available.map { extras[$0].view.fittingSize.width + spacing }
         var room = bounds.width - fixed
-        var shown = extras.count
+        var shown = available.count
         if widths.reduce(0, +) > room {
             room -= moreButton.fittingSize.width + spacing
             var used: CGFloat = 0
             shown = widths.prefix { used += $0; return used <= room }.count
         }
-        for (index, extra) in extras.enumerated() where extra.view.isHidden != (index >= shown) {
-            extra.view.isHidden = index >= shown
+        let visible = Set(available.prefix(shown))
+        for (index, extra) in extras.enumerated() where extra.view.isHidden == visible.contains(index) {
+            extra.view.isHidden = !visible.contains(index)
         }
-        if moreButton.isHidden != (shown == extras.count) { moreButton.isHidden = shown == extras.count }
+        if moreButton.isHidden != (shown == available.count) { moreButton.isHidden = shown == available.count }
         super.layout()
     }
 
     @objc private func showMore() {
         let menu = NSMenu()
-        for extra in extras where extra.view.isHidden {
+        for extra in extras where extra.view.isHidden && !unavailable.contains(where: { $0 === extra.view }) {
             for (title, action) in extra.commands {
                 menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = target
             }
